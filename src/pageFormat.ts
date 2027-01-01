@@ -73,6 +73,12 @@ const IOS_PRINT_LAYOUT = 1.25;
  * débordait d'une fraction d'unité et ajoutait une page blanche.
  */
 const PRINT_SAFETY = 0.998;
+/**
+ * Android (WebView Chrome) compose la page en **px CSS**, soit 96 par pouce :
+ * une feuille de 453,5 pt y mesure 604 px. Un zoom calculé en points sortait
+ * tout l'album à 75 %, calé en haut (PDF d'un Samsung, 01/01/2027).
+ */
+const ANDROID_PRINT_LAYOUT = 96 / 72;
 
 /**
  * Zoom CSS à poser sur `html` pour qu'une page mise en page sur `PAGE_W`
@@ -81,17 +87,16 @@ const PRINT_SAFETY = 0.998;
  * - iOS : la largeur de composition vaut `floor(1,25 × largeur réelle)` ; le
  *   zoom y loge exactement les 595 unités, et la réduction d'iOS ramène ensuite
  *   la page à sa vraie taille.
- * - Ailleurs (Android, contrôle sous Chrome) : la page est composée à sa
- *   largeur réelle, le zoom est le simple rapport des largeurs.
+ * - Android (et contrôle sous Chrome) : même principe avec le rapport px / pt
+ *   (4/3).
  *
- * L'**A4 est concerné comme les autres** sous iOS (zoom ≈ 1,246 et non 1) :
- * mesuré le 14/11/2026, sa page était composée sur 743 px, les feuilles de
- * 842 px de haut n'en couvraient que les 4/5 et tout sortait à 80 %.
+ * L'**A4 est concerné comme les autres** (zoom ≈ 1,246 sous iOS, ≈ 1,33 sous
+ * Android, et non 1).
  */
 export function printZoom(format: PageFormat, ios: boolean): number {
-  const { zoom, print } = PAGE_FORMATS[format];
-  if (!ios) return zoom;
-  return (Math.floor(print.width * IOS_PRINT_LAYOUT) / PAGE_W) * PRINT_SAFETY;
+  const { print } = PAGE_FORMATS[format];
+  const layout = ios ? IOS_PRINT_LAYOUT : ANDROID_PRINT_LAYOUT;
+  return (Math.floor(print.width * layout) / PAGE_W) * PRINT_SAFETY;
 }
 
 /** Vrai si l'album est en page carrée (gabarits dédiés). */

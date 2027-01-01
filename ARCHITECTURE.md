@@ -347,8 +347,10 @@ d'entrée** (ils pilotent aussi les libellés) :
   un PDF 16 × 16 sorti d'un iPhone (14/11/2026) : page de 453,54 pt composée sur 566 px, donc album
   rendu à **80 %**, calé en haut à gauche — couverture montée décalée, fond d'une page peinte arrêté
   aux 4/5. `printZoom(format, ios)` (`pageFormat.ts`) pose le zoom en conséquence
-  (`floor(1,25 × largeur) / 595`, × 0,998 de sûreté contre la page blanche) ; Android garde le rapport
-  simple. **Chrome ne reproduit pas ce comportement** : pour contrôler sur PC, générer le HTML en
+  (`floor(1,25 × largeur) / 595`, × 0,998 de sûreté contre la page blanche) ; Android compose en **px CSS**
+  (96 par pouce) et reçoit le même calcul avec 4/3 au lieu de 1,25 : le rapport simple en points
+  sortait l'album à **75 %**, calé en haut (PDF d'un Samsung, 01/01/2027 ; `--os android` du banc
+  d'essai le reproduit). **Chrome ne reproduit pas le comportement d'iOS** : pour contrôler sur PC, générer le HTML en
   variante iOS et remplacer `@page { size }` par `566px 566px` (16 × 16) — l'ancien code y redonne
   bien le défaut (A4 : `743px 1052px` ; 16 × 21 : `566px 744px`). L'**A4** (album **et rapport pro**)
   reçoit le même zoom sous iOS (≈ 1,246, `printScale('a4')` dans `buildProDocument`) : mesuré le

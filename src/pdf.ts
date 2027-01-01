@@ -1565,15 +1565,14 @@ export async function buildAlbumHtml(
 
 /**
  * Mise à l'échelle du PDF : la page mise en page sur 595 unités de large sort à
- * sa largeur réelle (16 cm = 453,5 pt ; A4 = 595 pt). Sous iOS **tous** les
- * formats en ont besoin, A4 et rapport pro compris (`printZoom`) ; ailleurs,
- * rien en A4. Jamais dans l'aperçu, qui montre les pages à l'échelle de l'écran.
+ * sa largeur réelle (16 cm = 453,5 pt ; A4 = 595 pt). **Tous** les formats en
+ * ont besoin, sous iOS comme sous Android, A4 et rapport pro compris
+ * (`printZoom`). Jamais dans l'aperçu, qui montre les pages à l'échelle de
+ * l'écran.
  */
 function printScale(format: PageFormat): string {
-  const { zoom, print } = PAGE_FORMATS[format];
+  const { print } = PAGE_FORMATS[format];
   const ios = Platform.OS === 'ios';
-  // A4 hors iOS : la page est composée à sa largeur, rien à corriger.
-  if (zoom === 1 && !ios) return '';
   // iOS compose la page sur 1,25 fois sa largeur avant de la réduire : le zoom
   // en tient compte (`printZoom`), sinon l'album sortait à 80 %, calé en haut
   // à gauche. `min-width` : si la page était composée plus étroite que prévu,
