@@ -115,7 +115,8 @@ def places(src):
         y = round((lat + 90) * 100)
         # Rang = log2 de la population ; une capitale passe devant.
         rank = round(math.log2(pop)) + (3 if code == 'PPLC' else 0)
-        clean = name.replace('|', ' ').replace('`', "'")
+        # Ni séparateur ni caractère de contrôle dans un nom.
+        clean = ''.join(ch if ch.isprintable() and ch != '|' else ' ' for ch in name)
         out.append(f'{x}|{y}|{rank}|{clean}')
     return '\n'.join(out)
 
@@ -147,7 +148,9 @@ def main(src):
         for name, body in layers.items():
             f.write(f"export const {name} = '{body}';\n")
             print(f'{name}: {len(body) / 1e6:.2f} Mo')
-        f.write(f'export const PLACES = `{towns}`;\n')
+        # Noms issus d'une base publique : chaîne échappée, jamais un gabarit `…`
+        # (un `${…}` dans un nom s'exécuterait dans l'app).
+        f.write(f'export const PLACES = {json.dumps(towns, ensure_ascii=False)};\n')
         print(f'PLACES: {len(towns.encode()) / 1e6:.2f} Mo')
 
 
