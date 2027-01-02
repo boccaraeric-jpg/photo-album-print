@@ -181,7 +181,8 @@ Chacune a coûté un bug réel ; le récit est dans `ARCHITECTURE.md`.
 ## Dépendances, assets et outils
 - Assets **générés**, à ne pas supprimer : `src/frenchPhonetic.json` (~5,9 Mo, correcteur),
   `src/montserratFonts.ts` / `src/albumFonts.ts` (polices du rendu album en base64), `src/worldLand.ts`
-  (fond de carte, `design/build-worldmap.py`). Régénération : `ARCHITECTURE.md` › Dépendances & assets.
+  (fond de carte, `design/build-worldmap.py`), `src/mapDetailData.ts` (routes et villes des cartes,
+  `design/build-mapdata.py`). Régénération : `ARCHITECTURE.md` › Dépendances & assets.
 - Icônes et logo : sources SVG et procédure dans **`design/README.md`** (`node design/build-icons.js`) ;
   jamais repartir d'un PNG. Les icônes n'apparaissent que dans un build natif.
 - **Outils PC uniquement, jamais dans les deps RN** : `sharp`, `qrcode`, `@expo-google-fonts/*`. Les

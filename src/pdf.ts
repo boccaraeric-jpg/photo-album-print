@@ -72,6 +72,7 @@ import {
   META_INK,
   META_INK_DARK,
   META_SIZE,
+  END_CREDIT_SIZE,
   POLAROID,
   polaroidBox,
   scatterSlots,
@@ -282,7 +283,7 @@ interface Item {
   photo: Photo;
   src: string;
   /** Carte à côté de la photo (HTML prêt à poser), vide sinon. */
-  map?: string;
+  map?: MiniMap;
   /** Largeur / hauteur de l'image posée ; absent si inconnu. */
   aspect?: number;
 }
@@ -380,19 +381,23 @@ function figureHtml(
   // (`splitBelow` / `splitBeside`, communs à Skia), le bloc centré dans la
   // bande. Sinon, partage fixe de la feuille de style.
   let split = ['', '', ''];
+  // Case de la carte : le dessin hors ligne se compose à ses dimensions exactes.
+  let mapSize = { w: PAGE_WIDTH * MAP_SHARE, h: 220 };
   if (map && zone && item.aspect) {
     if (zone.below) {
       const s = splitBelow(zone.w, zone.h, item.aspect, MAP_GAP);
       const art = belowMapArt(s.mapW, s.mapH);
+      mapSize = { w: s.mapW, h: s.mapH };
       split = [
         '',
         ` style="flex: none; width: 100%; height: ${px(s.photoH)};"`,
         // Carte alignée sur la photo, fond rogné autour du repère plutôt que
         // réduit jusqu'à l'illisible (`belowMapArt`).
-        ` data-z="1" style="flex: none; align-self: center; width: ${px(s.mapW)}; height: ${px(s.mapH)}; --mz-w: ${px(art.w)}; --mz-h: ${px(art.h)}; --mz-x: ${px(-art.w / 2)}; --mz-y: ${px(-art.h / 2)};"`,
+        `${map.image ? ' data-z="1"' : ''} style="flex: none; align-self: center; width: ${px(s.mapW)}; height: ${px(s.mapH)}; --mz-w: ${px(art.w)}; --mz-h: ${px(art.h)}; --mz-x: ${px(-art.w / 2)}; --mz-y: ${px(-art.h / 2)};"`,
       ];
     } else {
       const s = splitBeside(zone.w, zone.h, item.aspect, MAP_GAP);
+      mapSize = { w: s.mapW, h: s.h };
       split = [
         ' style="align-items: center;"',
         ` style="flex: none; width: ${px(s.photoW)}; height: ${px(s.h)};"`,
@@ -401,7 +406,7 @@ function figureHtml(
     }
   }
   const ph = map
-    ? `<div class="ph split"${split[0]}><div class="ph-photo"${split[1]}>${img}</div><div class="ph-map"${split[2]}>${map}</div></div>`
+    ? `<div class="ph split"${split[0]}><div class="ph-photo"${split[1]}>${img}</div><div class="ph-map"${split[2]}>${map.html(mapSize.w, mapSize.h)}</div></div>`
     : `<div class="ph">${img}</div>`;
   const body = ctx.interactive
     ? `<a class="edit" href="${editHref(photo.id, ctx.pageIds)}">${ph}${caption}</a>`
@@ -517,7 +522,7 @@ function fullPageHtml(item: Item, ctx: PageCtx): string {
     ? `<img src="${src}" />`
     : `<span class="missing">${dict(lang).doc.imageUnavailable}</span>`;
   // Pleine page : la carte se pose en médaillon dans le coin de la photo.
-  const inset = map ? `<div class="full-map">${map}</div>` : '';
+  const inset = map ? `<div class="full-map">${map.html(FULL_MAP.w, FULL_MAP.h)}</div>` : '';
   // Hauteur laissée à la photo : la page moins les marges et la légende
   // (hauteur estimée, comme `fitPhotoHeight`).
   const spec = TYPE_SPECS[options.typeface];
@@ -1254,11 +1259,13 @@ function buildStyles(options: ExportOptions): string {
   }
   .end p { color: var(--muted); font-size: ${Math.round(13 * spec.dateScale * 10) / 10}px; margin: 0;
     font-family: ${fam(spec.date)}; }
-  /* « Powered by ComClic » : corps et police des dates sous les photos. */
+  /* « Powered by ComClic » : police des dates, mais plus grand et à pleine encre sur le
+     fond de la page (l'encre des légendes, foncée, s'y perdait sur un fond sombre). */
   .end .credit {
     position: absolute; left: 0; right: 0; bottom: 30px;
     font-family: ${fam(spec.meta)}; font-weight: ${regular(spec.meta)};
-    font-size: ${META_SIZE}px; letter-spacing: 0.6px; color: var(--meta-ink);
+    font-size: ${END_CREDIT_SIZE}px; letter-spacing: 0.8px;
+    color: ${isDark(options.background) ? META_INK_DARK : META_INK};
   }
   ${CREDIT_LOGO_CSS}
 
@@ -1386,7 +1393,7 @@ export async function buildAlbumHtml(
           b64 = null;
         }
       }
-      it.map = miniMapHtml(it.photo, b64);
+      it.map = miniMapHtml(it.photo, b64, options.typeface, lang);
     }
   }
 
@@ -1634,7 +1641,10 @@ function mapSvgParts(items: MapItem[]): { defs: string; body: string } {
       const face = FACES[it.fam];
       const weight = it.bold ? face.bold[0] : face.regular[0];
       const spacing = it.spacing ? ` letter-spacing="${it.spacing}"` : '';
-      return `<text x="${it.x}" y="${it.y}" text-anchor="${it.anchor}" font-size="${it.size}" font-weight="${weight}" fill="${it.color}"${spacing} style="font-family:${FAM_CSS[it.fam]}">${escapeHtml(it.text.replace(/\s+/g, ' '))}</text>`;
+      const halo = it.halo
+        ? ` stroke="${it.halo}" stroke-width="2.2" stroke-linejoin="round" paint-order="stroke"`
+        : '';
+      return `<text x="${it.x}" y="${it.y}" text-anchor="${it.anchor}" font-size="${it.size}" font-weight="${weight}" fill="${it.color}"${halo}${spacing} style="font-family:${FAM_CSS[it.fam]}">${escapeHtml(it.text.replace(/\s+/g, ' '))}</text>`;
     })
     .join('');
   const defs = [...clips]
@@ -1661,21 +1671,37 @@ const MINI_PIN_SVG = (() => {
   return `<svg class="mpin" viewBox="-12 -30 24 32" width="24" height="32" xmlns="http://www.w3.org/2000/svg">${body}</svg>`;
 })();
 
+/** Carte d'une photo, à poser dans une case de `w × h` points. */
+interface MiniMap {
+  /** Vraie image (Apple Plans), recadrée ; sinon dessin composé pour la case. */
+  image: boolean;
+  html: (w: number, h: number) => string;
+}
+
 /**
  * Contenu de la carte d'une photo : l'image Apple Plans (base64) ou, à défaut,
- * la carte stylisée hors ligne — cadrées « cover » toutes deux — et le repère.
+ * la carte dessinée hors ligne — et le repère au centre.
  */
-function miniMapHtml(photo: Photo, b64: string | null): string {
-  const c = photoCoords(photo);
-  if (!c) return '';
-  let art: string;
+function miniMapHtml(
+  photo: Photo,
+  b64: string | null,
+  typeface: ExportOptions['typeface'],
+  lang: Lang,
+): MiniMap | undefined {
+  if (!photoCoords(photo)) return undefined;
   if (b64) {
-    art = `<img class="mapimg" src="data:image/jpeg;base64,${b64}" />`;
-  } else {
-    const { defs, body } = mapSvgParts(buildMiniMapModel(c.lat, c.lon).items);
-    art = `<svg class="mm" viewBox="0 0 ${MINI_W} ${MINI_H}" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg"><defs>${defs}</defs>${body}</svg>`;
+    return {
+      image: true,
+      html: () => `<img class="mapimg" src="data:image/jpeg;base64,${b64}" />${MINI_PIN_SVG}`,
+    };
   }
-  return `${art}${MINI_PIN_SVG}`;
+  return {
+    image: false,
+    html: (w, h) => {
+      const { defs, body } = mapSvgParts(buildMiniMapModel(photo, typeface, lang, w, h).items);
+      return `<svg class="mm" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg"><defs>${defs}</defs>${body}</svg>${MINI_PIN_SVG}`;
+    },
+  };
 }
 
 /** Une ligne factuelle « Clé : valeur » du rapport professionnel. */

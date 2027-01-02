@@ -288,7 +288,13 @@ d'entrée** (ils pilotent aussi les libellés) :
   `modules/comclic-map` (`MKMapSnapshotter`, iOS seul, autolinké depuis `./modules`) →
   `src/mapSnapshot.ts`, un JPEG par lieu gardé dans `documentDirectory/map-snapshots/`. Sans le
   module (Android — **jamais de clé Google payante** —, Expo Go, build antérieur) ou sans réseau
-  (12 s) : carte stylisée hors ligne `buildMiniMapModel`. ⚠️ Toucher au Swift = **nouveau build**.
+  (12 s) : carte régionale hors ligne `buildMiniMapModel`, composée **aux dimensions exactes de sa case**
+  (110 km sur le petit côté) : relief des côtes, lacs, rivières, frontières, routes, villes, échelle,
+  vignette de situation, nom de la commune placé là où il cache le moins de grandes villes. Données
+  `src/mapDetailData.ts` (~2,9 Mo, généré par `design/build-mapdata.py` : Natural Earth et GeoNames),
+  décodées par `src/mapDetail.ts`. L’attribution « © GeoNames » sur la carte est exigée par la licence
+  CC BY 4.0 : ne pas la retirer. Deux essais trop pauvres avant cela (Samsung, 01/01/2027) : carré
+  beige à 150 km, puis côtes seules, sans aucun lieu connu. ⚠️ Toucher au Swift = **nouveau build**.
   Skia décode les cartes **page par page** (~4 Mo chacune). `coords` et `mapMode` ne sont **pas**
   portés par la sauvegarde ni le `.comclic`.
 - **Types d'entrées** : une `Photo` est soit une image, soit une **page de texte** (`kind: 'text'`,

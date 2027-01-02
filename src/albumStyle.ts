@@ -115,6 +115,8 @@ export const CAPTION_INK = '#14120f';
 export const META_SIZE = 9.5;
 export const META_INK = '#4d473e';
 export const META_INK_DARK = '#e0dbd0';
+/** « Powered by ComClic » de la page de fin (retour testeur : trop discret). */
+export const END_CREDIT_SIZE = 13;
 
 /**
  * Gris des petits textes (pied de page, numéros, sous-titres) selon le fond.

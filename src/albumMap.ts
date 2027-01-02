@@ -1,4 +1,5 @@
 import { localizePlaceName } from './placeI18n';
+import { properPlace } from './placeName';
 import { dict, localeTag, type Lang } from './i18n';
 import type { Photo, Typeface } from './types';
 import { photoDate } from './dateFormat';
@@ -11,6 +12,7 @@ import {
   type FontFam,
 } from './albumStyle';
 import { landRings, ringContains } from './worldMap';
+import { allTowns, geoLines, type GeoLine } from './mapDetail';
 
 /*
  * Page « Nos lieux de visite » du rendu familial : carte illustrée hors ligne
@@ -199,6 +201,8 @@ export interface MapText {
   fam: FontFam;
   anchor: 'start' | 'middle' | 'end';
   color: string;
+  /** Liseré clair derrière les lettres : un nom reste lisible sur une route. */
+  halo?: string;
   /** Interlettrage (points). */
   spacing?: number;
 }
@@ -829,34 +833,254 @@ export const MINI_W = 600;
 export const MINI_H = 400;
 /** Largeur au sol d'une carte Apple Plans (m) : une île comme Madère, un pays de vignes. */
 export const MINI_SPAN_M = 40000;
-/** Carte de secours hors ligne : plus large, faute de noms et de relief. */
-const MINI_FALLBACK_KM = 150;
+/* --- Carte hors ligne d'une photo ---------------------------------------- */
 
-/**
- * Carte stylisée hors ligne d'un lieu (sans le repère), dans le repère
- * `MINI_W × MINI_H` : Android (pas de clé Google), ou iPhone sans réseau au
- * moment de l'export. Mêmes couleurs que la page « Nos lieux de visite ».
- */
-export function buildMiniMapModel(lat: number, lon: number): MapModel {
-  const box: MapRect = { x: 0, y: 0, w: MINI_W, h: MINI_H };
-  // Points par radian de longitude pour couvrir MINI_FALLBACK_KM sur la largeur.
-  const s = (MINI_W * 6371 * Math.cos(lat * RAD)) / MINI_FALLBACK_KM;
-  const proj = makeProj(lon, merc(lat), s, MINI_W / 2, MINI_H / 2);
-  const items: MapItem[] = [{ kind: 'shape', d: rectPath(box), fill: SEA }];
-  let waves = '';
-  for (let j = 0; j < 8; j++) {
-    for (let i = 0; i < 8; i++) {
-      const wx = 24 + i * 74 + (j % 2) * 37;
-      const wy = 24 + j * 50;
-      waves += `M${wx},${wy}Q${wx + 6},${wy - 5} ${wx + 12},${wy}Q${wx + 18},${wy + 5} ${wx + 24},${wy}`;
+/** Largeur au sol couverte par le petit côté de la carte (km). */
+const MINI_KM = 110;
+/** Largeur au sol de la vignette de situation (km). */
+const INSET_KM = 2200;
+const MINI_LINE = 12.5;
+const WATER = '#cfe0e4';
+const SHORE = '#8fb0bb';
+const BORDER = '#8b6f86';
+
+/** Retrait des mentions au bord : le liseré blanc des photos rogne quelques points. */
+const MINI_EDGE = 8;
+
+/** Nom coupé après un trait d'union ou une espace, sur trois lignes au plus. */
+function miniLabelLines(name: string, size: number, fam: FontFam, max: number): string[] {
+  const lines: string[] = [];
+  let line = '';
+  for (const word of name.split(/(?<=[- ])/)) {
+    if (line && textWidth(`${line}${word}`.trim(), size, true, fam) > max) {
+      lines.push(line.trim());
+      line = word;
+    } else {
+      line += word;
     }
   }
-  items.push({ kind: 'shape', d: waves, stroke: WAVE, width: 1, opacity: 0.7, clip: box });
-  const land = landPath(proj, box, true, 1.5);
-  if (land) {
-    items.push({ kind: 'shape', d: land, fill: '#5c4a2a', opacity: 0.2, clip: box, offset: [0, 3] });
-    items.push({ kind: 'shape', d: land, fill: LAND, stroke: COAST, width: 1.4, clip: box });
+  lines.push(line.trim());
+  if (lines.length > 3) lines.splice(2, lines.length, lines.slice(2).join(' '));
+  return lines.map((l) => fit(l, size, true, fam, max));
+}
+
+/** Lignes ouvertes visibles dans `box` : les tronçons hors cadre sont sautés. */
+function linePath(proj: Proj, box: MapRect, lines: GeoLine[]): string {
+  const lonA = proj.lonAt(box.x);
+  const lonB = proj.lonAt(box.x + box.w);
+  const latA = proj.latAt(box.y + box.h);
+  const latB = proj.latAt(box.y);
+  let d = '';
+  for (const l of lines) {
+    if (l.maxLon < lonA || l.minLon > lonB || l.maxLat < latA || l.minLat > latB) continue;
+    let prev: Pt | null = null;
+    let pen = false;
+    for (let i = 0; i < l.pts.length; i += 2) {
+      const p = proj(l.pts[i], l.pts[i + 1]);
+      if (prev) {
+        const out =
+          Math.max(p[0], prev[0]) < box.x ||
+          Math.min(p[0], prev[0]) > box.x + box.w ||
+          Math.max(p[1], prev[1]) < box.y ||
+          Math.min(p[1], prev[1]) > box.y + box.h;
+        if (out) {
+          pen = false;
+        } else {
+          if (!pen) d += `M${n1(prev[0])},${n1(prev[1])}`;
+          d += `L${n1(p[0])},${n1(p[1])}`;
+          pen = true;
+        }
+      }
+      prev = p;
+    }
   }
+  return d;
+}
+
+/** Surfaces d'eau intérieures visibles dans `box`. */
+function lakePath(proj: Proj, box: MapRect): string {
+  let d = '';
+  for (const l of geoLines('lakes')) {
+    const [x0, y1] = proj(l.minLon, l.minLat);
+    const [x1, y0] = proj(l.maxLon, l.maxLat);
+    if (x1 < box.x || x0 > box.x + box.w || y1 < box.y || y0 > box.y + box.h) continue;
+    const pts: Pt[] = [];
+    for (let i = 0; i < l.pts.length; i += 2) pts.push(proj(l.pts[i], l.pts[i + 1]));
+    d += polyPath(pts);
+  }
+  return d;
+}
+
+/**
+ * Carte régionale hors ligne d'un lieu, aux dimensions exactes de sa case (`w × h`
+ * points de page, sans le repère posé au centre) : Android (pas de clé Google),
+ * ou iPhone sans réseau au moment de l'export. Relief des côtes, lacs,
+ * rivières, frontières, routes, villes, échelle et vignette de situation.
+ */
+export function buildMiniMapModel(
+  photo: Photo,
+  typeface: Typeface,
+  lang: Lang,
+  w: number,
+  h: number,
+): MapModel {
+  const c = photoCoords(photo);
+  if (!c) return { items: [] };
+  const box: MapRect = { x: 0, y: 0, w, h };
+  const cx = w / 2;
+  const cy = h / 2;
+  const perRad = (km: number, across: number) => (across * 6371 * Math.cos(c.lat * RAD)) / km;
+  const proj = makeProj(c.lon, merc(c.lat), perRad(MINI_KM, Math.min(w, h)), cx, cy);
+  const fam = TYPE_SPECS[typeface].meta;
+  const items: MapItem[] = [];
+  const shape = (s: Omit<MapShape, 'kind'>) => {
+    if (s.d) items.push({ kind: 'shape', clip: box, ...s });
+  };
+  const text = (t: Omit<MapText, 'kind'>) => items.push({ kind: 'text', ...t });
+
+  // Mer, terres, eaux intérieures.
+  shape({ d: rectPath(box), fill: WATER });
+  const land = landPath(proj, box, true, 1);
+  shape({ d: land, fill: '#5c4a2a', opacity: 0.18, offset: [0, 1.5] });
+  shape({ d: land, fill: LAND, stroke: SHORE, width: 0.8 });
+  shape({ d: linePath(proj, box, geoLines('rivers')), stroke: SHORE, width: 0.9 });
+  shape({ d: lakePath(proj, box), fill: WATER, stroke: SHORE, width: 0.7 });
+  shape({ d: linePath(proj, box, geoLines('borders')), stroke: BORDER, width: 1.1, dash: [4, 2.5] });
+
+  // Routes : le liseré de toutes les routes d'abord, leur cœur ensuite.
+  const minor = linePath(proj, box, geoLines('roadsMinor'));
+  const major = linePath(proj, box, geoLines('roadsMajor'));
+  shape({ d: minor, stroke: '#c3ad82', width: 2 });
+  shape({ d: major, stroke: '#a9692a', width: 3 });
+  shape({ d: minor, stroke: '#ffffff', width: 1 });
+  shape({ d: major, stroke: '#f3c164', width: 1.6 });
+
+  // Zones réservées : repère, nom du lieu, vignette, échelle, mention.
+  const pin: MapRect = { x: cx - 11, y: cy - 30, w: 22, h: 34 };
+  const inset: MapRect | null =
+    w >= 110 && h >= 100
+      ? { x: MINI_EDGE, y: MINI_EDGE, w: Math.min(74, w * 0.36), h: Math.min(62, w * 0.3) }
+      : null;
+  const kmPt = MINI_KM / Math.min(w, h);
+  const barKm = [50, 20, 10, 5].find((k) => k / kmPt <= w * 0.3) ?? 5;
+  const bar: MapRect = { x: MINI_EDGE, y: h - 12 - MINI_EDGE, w: barKm / kmPt, h: 12 };
+  const fixed: MapRect[] = [
+    ...(inset ? [inset] : []),
+    { x: bar.x, y: bar.y, w: Math.max(bar.w, 24), h: bar.h },
+    { x: w - 46 - MINI_EDGE, y: h - 8 - MINI_EDGE, w: 46, h: 8 },
+  ];
+  const taken: MapRect[] = [pin, ...fixed];
+
+  // Nom du lieu, sur une pastille sous le repère.
+  const part = placeParts(photo)[0];
+  const here = part ? properPlace(part, lang) : '';
+  let pill: MapRect | null = null;
+  let pillLines: string[] = [];
+  if (here) {
+    pillLines = miniLabelLines(here, 10.5, fam, Math.min(w * 0.75, 130));
+    const pw = Math.max(...pillLines.map((l) => textWidth(l, 10.5, true, fam))) + 12;
+    const ph = pillLines.length * MINI_LINE + 7;
+    // Sous le repère, sinon au-dessus ou de côté : là où la pastille cache le
+    // moins les grandes villes voisines.
+    const near = allTowns()
+      .map((t) => ({ rank: t.rank, at: proj(t.lon, t.lat) }))
+      .filter((t) => t.rank >= 15 && Math.abs(t.at[0] - cx) < pw + 20 && Math.abs(t.at[1] - cy) < ph + 40);
+    const hidden = (r: MapRect) =>
+      near.reduce(
+        (sum, t) => (overlaps({ x: t.at[0] - 2, y: t.at[1] - 2, w: 4, h: 4 }, r) ? sum + 2 ** (t.rank - 12) : sum),
+        within(r, box, 2) && !fixed.some((f) => overlaps(f, r)) ? 0 : 1e9,
+      );
+    pill = [
+      { x: cx - pw / 2, y: cy + 5, w: pw, h: ph },
+      { x: cx - pw / 2, y: cy - 34 - ph, w: pw, h: ph },
+      { x: cx + 13, y: cy - ph, w: pw, h: ph },
+      { x: cx - 13 - pw, y: cy - ph, w: pw, h: ph },
+    ].reduce((best, r) => (hidden(r) < hidden(best) ? r : best));
+    taken.push(pill);
+  }
+
+  // Villes voisines : les plus grandes d'abord, sans chevauchement.
+  const most = Math.max(3, Math.min(14, Math.round((w * h) / 4200)));
+  let count = 0;
+  for (const town of allTowns()) {
+    if (count >= most) break;
+    const [x, y] = proj(town.lon, town.lat);
+    if (x < 5 || x > w - 5 || y < 5 || y > h - 5) continue;
+    // La commune de la photo est déjà nommée sous le repère.
+    if (Math.hypot(x - cx, y - cy) * kmPt < 3) continue;
+    const name = localizePlaceName(town.name, lang);
+    if (here && name.toLowerCase() === here.toLowerCase()) continue;
+    const size = Math.max(7, Math.min(10, 7 + (town.rank - 13) * 0.5));
+    const bold = town.rank >= 17;
+    const tw = textWidth(name, size, bold, fam);
+    // À droite du point, à gauche, au-dessus puis au-dessous.
+    // Ville sous le repère ou la pastille : son nom s'écrit à côté, sans point
+    // (Annecy vue de Sevrier, Lille vue de Villeneuve-d'Ascq).
+    const covered = town.rank >= 15 && (overlaps({ x: x - 2, y: y - 2, w: 4, h: 4 }, pin));
+    const spot = (
+      covered
+        ? ([
+            [pin.x - 3, y + size * 0.35, 'end', pin.x - 3 - tw],
+            [pin.x + pin.w + 3, y + size * 0.35, 'start', pin.x + pin.w + 3],
+          ] as const)
+        : ([
+        [x + 4, y + size * 0.35, 'start', x + 4],
+        [x - 4, y + size * 0.35, 'end', x - 4 - tw],
+        [x, y - 5, 'middle', x - tw / 2],
+        [x, y + size + 3, 'middle', x - tw / 2],
+          ] as const)
+    ).find(([, base, , left]) => {
+      const r: MapRect = { x: left, y: base - size, w: tw, h: size * 1.25 };
+      return within(r, box, MINI_EDGE - 2) && !taken.some((t) => overlaps(r, t, 2));
+    });
+    const dot: MapRect = { x: x - 2.5, y: y - 2.5, w: 5, h: 5 };
+    if (!spot || (!covered && taken.some((t) => overlaps(dot, t, 1)))) continue;
+    const [tx, ty, anchor, left] = spot;
+    if (!covered) {
+      shape({ d: circlePath(x, y, bold ? 2.4 : 1.8), fill: '#ffffff', stroke: MAP_INK, width: 0.9 });
+    }
+    text({ x: tx, y: ty, text: name, size, bold, fam, anchor, color: MAP_INK, halo: LAND });
+    taken.push({ x: left, y: ty - size, w: tw, h: size * 1.25 }, dot);
+    count += 1;
+  }
+
+  if (pill) {
+    shape({ d: rectPath(pill, 5), fill: '#ffffff', stroke: PIN, width: 1 });
+    pillLines.forEach((line, i) => {
+      text({
+        x: pill!.x + pill!.w / 2,
+        y: pill!.y + 12.5 + i * MINI_LINE,
+        text: line,
+        size: 10.5,
+        bold: true,
+        fam,
+        anchor: 'middle',
+        color: MAP_INK,
+      });
+    });
+  }
+
+  // Vignette : le lieu replacé dans son pays.
+  if (inset) {
+    const ix = inset.x + inset.w / 2;
+    const iy = inset.y + inset.h / 2;
+    const far = makeProj(c.lon, merc(c.lat), perRad(INSET_KM, inset.w), ix, iy);
+    shape({ d: rectPath(inset), fill: WATER });
+    shape({ d: landPath(far, inset, false, 0.8), fill: LAND, stroke: SHORE, width: 0.5, clip: inset });
+    shape({ d: linePath(far, inset, geoLines('borders')), stroke: BORDER, width: 0.5, clip: inset });
+    shape({ d: circlePath(ix, iy, 2.8), fill: PIN, stroke: '#ffffff', width: 1 });
+    shape({ d: rectPath(inset), stroke: '#ffffff', width: 2, clip: undefined });
+  }
+
+  // Échelle et attribution des noms de villes (licence GeoNames).
+  const yb = bar.y + 10;
+  shape({
+    d: `M${n1(bar.x)},${n1(yb - 3)}V${n1(yb)}H${n1(bar.x + bar.w)}V${n1(yb - 3)}`,
+    stroke: MAP_INK,
+    width: 1,
+  });
+  text({ x: bar.x + 2, y: yb - 3.5, text: `${barKm} km`, size: 6.5, bold: false, fam, anchor: 'start', color: MAP_INK, halo: LAND });
+  text({ x: w - MINI_EDGE, y: h - MINI_EDGE, text: '© GeoNames', size: 5, bold: false, fam, anchor: 'end', color: '#6b6253', halo: LAND });
   return { items };
 }
 

@@ -65,8 +65,9 @@ import {
   gridLayout,
   GRID,
   META_INK,
-  META_INK_DARK,
   META_SIZE,
+  END_CREDIT_SIZE,
+  META_INK_DARK,
   POLAROID,
   polaroidBox,
   scatterSlots,
@@ -758,6 +759,7 @@ async function renderPhotoPage(
         canvas,
         photo,
         mapImages[i],
+        { typeface: options.typeface, lang },
         mapRect.x,
         mapRect.y,
         mapRect.w,
@@ -1161,6 +1163,7 @@ async function renderFullPage(
   options: ExportOptions,
   title: string,
   pageNo: number,
+  lang: Lang,
   maps: MiniMaps = new Map(),
 ): Promise<PagePayload | null> {
   const H = imageHeight(options);
@@ -1213,7 +1216,16 @@ async function renderFullPage(
     const frame = Skia.Paint();
     frame.setColor(Skia.Color('#ffffff'));
     canvas.drawRect(Skia.XYWHRect(mx - b, my - b, mw + 2 * b, mh + 2 * b), frame);
-    drawMiniMap(canvas, item, await loadMiniMap(maps, item.id), mx, my, mw, mh);
+    drawMiniMap(
+      canvas,
+      item,
+      await loadMiniMap(maps, item.id),
+      { typeface: options.typeface, lang },
+      mx,
+      my,
+      mw,
+      mh,
+    );
   }
 
   if (textH) {
@@ -1270,6 +1282,16 @@ function drawMapItems(canvas: SkCanvas, items: MapItem[]): void {
       paint.setAntiAlias(true);
       paint.setColor(Skia.Color(it.color));
       const spacing = it.spacing ?? 0;
+      if (it.halo) {
+        const edge = Skia.Paint();
+        edge.setAntiAlias(true);
+        edge.setStyle(PaintStyle.Stroke);
+        edge.setStrokeWidth(2.2);
+        edge.setColor(Skia.Color(it.halo));
+        const tw = font.getTextWidth(it.text);
+        const hx = it.anchor === 'middle' ? it.x - tw / 2 : it.anchor === 'end' ? it.x - tw : it.x;
+        canvas.drawText(it.text, hx, it.y, edge, font);
+      }
       const chars = spacing ? [...it.text] : [it.text];
       const widths = chars.map((c) => font.getTextWidth(c));
       const total = widths.reduce((a, b) => a + b, 0) + spacing * chars.length;
@@ -1303,6 +1325,8 @@ function drawMiniMap(
   canvas: SkCanvas,
   photo: Photo,
   image: ReturnType<typeof Skia.Image.MakeImageFromEncoded> | null,
+  /** Police et langue du nom écrit sur la carte hors ligne. */
+  { typeface, lang }: { typeface: ExportOptions['typeface']; lang: Lang },
   x: number,
   y: number,
   w: number,
@@ -1317,15 +1341,15 @@ function drawMiniMap(
   canvas.save();
   if (radius > 0) canvas.clipRRect(rrect(x, y, w, h, radius), ClipOp.Intersect, true);
   else canvas.clipRect(Skia.XYWHRect(x, y, w, h), ClipOp.Intersect, true);
-  const art = below ? belowMapArt(w, h, W / COVER_W) : null;
+  const art = below && image ? belowMapArt(w, h, W / COVER_W) : null;
   if (image) {
     if (art) drawCoverImage(canvas, image, x + (w - art.w) / 2, y + (h - art.h) / 2, art.w, art.h, 0);
     else drawCoverImage(canvas, image, x, y, w, h, 0);
   } else {
-    const s = art ? art.w / MINI_W : Math.max(w / MINI_W, h / MINI_H);
-    canvas.translate(x + (w - MINI_W * s) / 2, y + (h - MINI_H * s) / 2);
-    canvas.scale(s, s);
-    drawMapItems(canvas, buildMiniMapModel(c.lat, c.lon).items);
+    const k = W / COVER_W;
+    canvas.translate(x, y);
+    canvas.scale(k, k);
+    drawMapItems(canvas, buildMiniMapModel(photo, typeface, lang, w / k, h / k).items);
   }
   canvas.restore();
   drawMapItems(canvas, miniPinItems(x + w / 2, y + h / 2, W / COVER_W));
@@ -1754,7 +1778,7 @@ function renderEndPage(
     });
   }
 
-  const metaSize = META_SIZE * k;
+  const metaSize = END_CREDIT_SIZE * k;
   drawCredit(
     canvas,
     H - 30 * k - lineHeightFor(metaSize),
@@ -1941,7 +1965,7 @@ export async function buildAlbumImages(
       continue;
     }
     if (page.size === 'full') {
-      await push(await renderFullPage(page.items[0], pageOpts, title, i + 1, maps));
+      await push(await renderFullPage(page.items[0], pageOpts, title, i + 1, lang, maps));
       continue;
     }
     await push(
